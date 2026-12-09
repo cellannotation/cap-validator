@@ -103,9 +103,9 @@ class AnnDataMissingObsColumns(CapException):
 
     def __init__(self, missing_columns: list[str] = None):
         msg = (
-            "Required `.obs` metadata is missing. The file must contain "
-            "`assay`, `disease`, `organism`, `tissue` "
-            "or corresponding `<x>_ontology_term_id` fields."
+            "Required metadata is missing. Provide `assay`, `disease`, and `tissue` "
+            "or their corresponding ontology term ID columns in `.obs`. Provide "
+            "`organism` or `organism_ontology_term_id` in `.obs` or `.uns`."
         )
         if missing_columns:
             formatted_columns = [f"`{col}`" for col in missing_columns]
@@ -113,6 +113,18 @@ class AnnDataMissingObsColumns(CapException):
             self.message = f"{msg}\nMissing columns: {cols_str}"
         else:
             self.message = msg
+
+
+class AnnDataInvalidUnsOrganism(CapException):
+    name = "AnnDataInvalidUnsOrganism"
+
+    def __init__(self, fields: list[str], reason: Optional[str] = None):
+        invalid_fields = ", ".join(f"`{field}`" for field in fields)
+        reason = reason or (
+            "Use a nonempty string for `organism` and a single NCBI taxonomy ID such as "
+            "`NCBITaxon:9606` for `organism_ontology_term_id`."
+        )
+        self.message = f"Invalid organism metadata in `.uns`: {invalid_fields}. {reason}"
 
 
 class AnnDataMultipleOntologyIDs(CapException):

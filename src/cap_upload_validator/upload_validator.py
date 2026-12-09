@@ -3,6 +3,7 @@ import numpy as np
 from scipy.sparse import issparse
 from cap_anndata import CapAnnData, read_h5ad
 import logging
+import re
 from h5py import Dataset, Group
 
 from .gene_mapping import (
@@ -10,6 +11,7 @@ from .gene_mapping import (
     HomoSapiens,
     MusMusculus,
     MultiSpecies,
+    UnsupportedOrganism,
     Organism,
     str_to_organism,
     ontology_id_to_organism,
@@ -21,6 +23,7 @@ from .errors import (
     AnnDataMissingEmbeddings,
     AnnDataMissingObs,
     AnnDataMissingObsColumns,
+    AnnDataInvalidUnsOrganism,
     AnnDataMultipleOntologyIDs,
     AnnDataInvalidDiseaseOntologyForHuman,
     AnnDataMissingVarIndex,
@@ -40,6 +43,7 @@ MAX_OBS_ROWS_TO_CHECK = 100
 EMBEDDING_PREFIX = "X_"
 ORGANISM_COLUMN = "organism"
 ORGANISM_ONT_ID_COLUMN = f"{ORGANISM_COLUMN}_ontology_term_id"
+ORGANISM_FIELDS = (ORGANISM_COLUMN, ORGANISM_ONT_ID_COLUMN)
 GENERAL_METADATA = ["assay", "disease", ORGANISM_COLUMN, "tissue"]
 DISEASE_ONTOLOGY_HUMAN_PREFIXES = ("MONDO", "PATO")
 
@@ -74,6 +78,7 @@ class UploadValidator:
         
         with read_h5ad(self._adata_path, edit=False) as cap_adata:
             cap_adata.read_obs(columns=GENERAL_METADATA)  # TODO: read all columns?
+            uns_organism = self._read_uns_organism(cap_adata)
             cap_adata.read_var(columns=[])
             if cap_adata.raw is not None:
                 cap_adata.raw.read_var(columns=[])
@@ -81,8 +86,9 @@ class UploadValidator:
             self._validate_x_and_raw_x_formats(cap_adata)
             self._check_X(cap_adata)
             self._check_obsm(cap_adata)
-            self._check_var_index(cap_adata)
-            self._check_obs(cap_adata) # Must be called after organism detection in _check_var_index 
+            self._check_var_index(cap_adata, uns_organism)
+            # Human disease validation uses the organism detected by _check_var_index.
+            self._check_obs(cap_adata, organism_in_uns=uns_organism is not None)
 
         # Check any errors were during validation stage and raise them
         if self._multi_exception.have_errors():
@@ -105,7 +111,8 @@ class UploadValidator:
             if cap_adata.raw is not None:
                 cap_adata.raw.read_var()
             
-            missing_genes_mask = self._check_var_index(cap_adata=cap_adata)
+            uns_organism = self._read_uns_organism(cap_adata)
+            missing_genes_mask = self._check_var_index(cap_adata, uns_organism)
             if missing_genes_mask is not None:
                 missing_genes = cap_adata.var.loc[missing_genes_mask]
         logger.debug("Finished finding missing genes!")
@@ -172,7 +179,45 @@ class UploadValidator:
         logger.debug(f"Embeddings not found in obsm_keys = {cap_adata.obsm_keys()}!")
         return False
 
-    def _check_obs(self, cap_adata: CapAnnData) -> None:
+    def _read_uns_organism(self, cap_adata: CapAnnData) -> Optional[type[Organism]]:
+        if any(field in cap_adata.obs_keys() for field in ORGANISM_FIELDS):
+            return None
+
+        fields = [field for field in ORGANISM_FIELDS if field in cap_adata.uns]
+        if not fields:
+            return None
+
+        cap_adata.read_uns(keys=fields)
+        organism = {}
+        invalid_fields = []
+        for field in fields:
+            value = cap_adata.uns[field]
+            value = value.strip() if isinstance(value, str) else ""
+            if not value or (
+                field == ORGANISM_ONT_ID_COLUMN and not re.fullmatch(r"NCBITaxon:[0-9]+", value)
+            ):
+                invalid_fields.append(field)
+            else:
+                organism[field] = value
+
+        if invalid_fields:
+            self._multi_exception.append(AnnDataInvalidUnsOrganism(invalid_fields))
+            return UnsupportedOrganism
+
+        by_name = str_to_organism(organism.get(ORGANISM_COLUMN, ""))
+        by_id = ontology_id_to_organism(organism.get(ORGANISM_ONT_ID_COLUMN, ""))
+        if by_id is UnsupportedOrganism:
+            return by_name
+        if by_name is not UnsupportedOrganism and by_name is not by_id:
+            self._multi_exception.append(AnnDataInvalidUnsOrganism(
+                list(ORGANISM_FIELDS),
+                f"{organism[ORGANISM_ONT_ID_COLUMN]} identifies {by_id.name}, "
+                f"but `organism` is {by_name.name}.",
+            ))
+            return UnsupportedOrganism
+        return by_id
+
+    def _check_obs(self, cap_adata: CapAnnData, organism_in_uns: bool = False) -> None:
         logger.debug("Start checking obs")
 
         obs_keys = list(cap_adata.obs_keys())
@@ -196,6 +241,8 @@ class UploadValidator:
                 empty_columns.add(name)
 
         for col in GENERAL_METADATA:
+            if col == ORGANISM_COLUMN and organism_in_uns:
+                continue
             ont_id_col = f"{col}_ontology_term_id"
 
             col_in_obs = col in obs_keys
@@ -301,7 +348,9 @@ class UploadValidator:
 
         return has_none, has_empty
 
-    def _check_var_index(self, cap_adata: CapAnnData) -> Optional[pd.Series]:
+    def _check_var_index(
+        self, cap_adata: CapAnnData, uns_organism: Optional[type[Organism]] = None
+    ) -> Optional[pd.Series]:
         logger.debug("Start checking var index...")
 
         index = cap_adata.var.index
@@ -346,6 +395,8 @@ class UploadValidator:
             org_ids = [o for o in org_ids if o]
             dataset_organisms = list(map(ontology_id_to_organism, org_ids))
 
+        elif uns_organism is not None:
+            dataset_organisms = [uns_organism]
         else:
             dataset_organisms = []
 
