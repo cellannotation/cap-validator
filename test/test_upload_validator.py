@@ -110,15 +110,38 @@ def test_reject_missing_or_invalid_uns_organism(tmp_path, fields, error_type):
     assert [type(error) for error in exc.value.to_list()] == [error_type]
 
 
-def test_legacy_obs_organism_takes_priority(tmp_path):
+@pytest.mark.parametrize("ontology_only", [False, True])
+@pytest.mark.parametrize("uns_id", ["NCBITaxon:10090", "invalid"])
+def test_obs_organism_takes_priority(tmp_path, ontology_only, uns_id):
     adata = ad.read_h5ad(VALID_H5AD)
-    adata.uns[ORGANISM_ONT_ID_COLUMN] = "NCBITaxon:10090"
+    if ontology_only:
+        del adata.obs[ORGANISM_COLUMN]
+        adata.obs[ORGANISM_ONT_ID_COLUMN] = HomoSapiens.ontology_id
+    adata.uns[ORGANISM_ONT_ID_COLUMN] = uns_id
     path = tmp_path / "legacy-organism.h5ad"
     adata.write_h5ad(path)
 
     validator = UploadValidator(path)
     validator.validate(report_success=False)
     assert validator.organism is HomoSapiens
+
+
+@pytest.mark.parametrize(("field", "value", "error_type"), [
+    (ORGANISM_COLUMN, " ", AnnDataEmptyOrNoneInGeneralMetadata),
+    (ORGANISM_ONT_ID_COLUMN, "NCBITaxon:9606,NCBITaxon:10090", AnnDataMultipleOntologyIDs),
+])
+def test_uns_organism_does_not_mask_invalid_obs(tmp_path, field, value, error_type):
+    adata = ad.read_h5ad(VALID_H5AD)
+    del adata.obs[ORGANISM_COLUMN]
+    adata.obs[field] = value
+    adata.uns[ORGANISM_COLUMN] = HomoSapiens.name
+    path = tmp_path / "invalid-obs-organism.h5ad"
+    adata.write_h5ad(path)
+
+    with pytest.raises(CapMultiException) as exc:
+        UploadValidator(path).validate(report_success=False)
+    assert [type(error) for error in exc.value.to_list()] == [error_type]
+
 
 @pytest.mark.parametrize("expected_with_data", [
     (True, np.array([

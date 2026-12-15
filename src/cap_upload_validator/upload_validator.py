@@ -78,7 +78,6 @@ class UploadValidator:
         
         with read_h5ad(self._adata_path, edit=False) as cap_adata:
             cap_adata.read_obs(columns=GENERAL_METADATA)  # TODO: read all columns?
-            uns_organism = self._read_uns_organism(cap_adata)
             cap_adata.read_var(columns=[])
             if cap_adata.raw is not None:
                 cap_adata.raw.read_var(columns=[])
@@ -86,9 +85,9 @@ class UploadValidator:
             self._validate_x_and_raw_x_formats(cap_adata)
             self._check_X(cap_adata)
             self._check_obsm(cap_adata)
-            self._check_var_index(cap_adata, uns_organism)
+            self._check_var_index(cap_adata)
             # Human disease validation uses the organism detected by _check_var_index.
-            self._check_obs(cap_adata, organism_in_uns=uns_organism is not None)
+            self._check_obs(cap_adata)
 
         # Check any errors were during validation stage and raise them
         if self._multi_exception.have_errors():
@@ -111,8 +110,7 @@ class UploadValidator:
             if cap_adata.raw is not None:
                 cap_adata.raw.read_var()
             
-            uns_organism = self._read_uns_organism(cap_adata)
-            missing_genes_mask = self._check_var_index(cap_adata, uns_organism)
+            missing_genes_mask = self._check_var_index(cap_adata)
             if missing_genes_mask is not None:
                 missing_genes = cap_adata.var.loc[missing_genes_mask]
         logger.debug("Finished finding missing genes!")
@@ -179,10 +177,22 @@ class UploadValidator:
         logger.debug(f"Embeddings not found in obsm_keys = {cap_adata.obsm_keys()}!")
         return False
 
-    def _read_uns_organism(self, cap_adata: CapAnnData) -> Optional[type[Organism]]:
-        if any(field in cap_adata.obs_keys() for field in ORGANISM_FIELDS):
-            return None
+    def _read_organisms(self, cap_adata: CapAnnData) -> list[type[Organism]]:
+        obs_keys = cap_adata.obs_keys()
+        if ORGANISM_COLUMN in obs_keys:
+            names = cap_adata.obs[ORGANISM_COLUMN].unique()
+            return [str_to_organism(name) for name in names if pd.notna(name) and name]
 
+        if ORGANISM_ONT_ID_COLUMN in obs_keys:
+            if ORGANISM_ONT_ID_COLUMN not in cap_adata.obs.columns:
+                cap_adata.read_obs(columns=[ORGANISM_ONT_ID_COLUMN])
+            ids = cap_adata.obs[ORGANISM_ONT_ID_COLUMN].unique()
+            return [ontology_id_to_organism(ont_id) for ont_id in ids if pd.notna(ont_id) and ont_id]
+
+        organism = self._read_uns_organism(cap_adata)
+        return [organism] if organism is not None else []
+
+    def _read_uns_organism(self, cap_adata: CapAnnData) -> Optional[type[Organism]]:
         fields = [field for field in ORGANISM_FIELDS if field in cap_adata.uns]
         if not fields:
             return None
@@ -217,7 +227,7 @@ class UploadValidator:
             return UnsupportedOrganism
         return by_id
 
-    def _check_obs(self, cap_adata: CapAnnData, organism_in_uns: bool = False) -> None:
+    def _check_obs(self, cap_adata: CapAnnData) -> None:
         logger.debug("Start checking obs")
 
         obs_keys = list(cap_adata.obs_keys())
@@ -241,8 +251,6 @@ class UploadValidator:
                 empty_columns.add(name)
 
         for col in GENERAL_METADATA:
-            if col == ORGANISM_COLUMN and organism_in_uns:
-                continue
             ont_id_col = f"{col}_ontology_term_id"
 
             col_in_obs = col in obs_keys
@@ -250,6 +258,8 @@ class UploadValidator:
 
             # Column missing entirely
             if not (col_in_obs or ont_id_col_in_obs):
+                if col == ORGANISM_COLUMN and any(field in cap_adata.uns for field in ORGANISM_FIELDS):
+                    continue
                 missing_columns.append(col)
                 continue
 
@@ -348,11 +358,10 @@ class UploadValidator:
 
         return has_none, has_empty
 
-    def _check_var_index(
-        self, cap_adata: CapAnnData, uns_organism: Optional[type[Organism]] = None
-    ) -> Optional[pd.Series]:
+    def _check_var_index(self, cap_adata: CapAnnData) -> Optional[pd.Series]:
         logger.debug("Start checking var index...")
 
+        dataset_organisms = self._read_organisms(cap_adata)
         index = cap_adata.var.index
 
         if index is None or index.empty:
@@ -380,26 +389,6 @@ class UploadValidator:
 
         # Check the number of organisms in the dataset
         known_organisms = {HomoSapiens.name, MusMusculus.name} # Only Human and Mouse supported this moment
-        obs_keys = cap_adata.obs_keys()
-
-        if ORGANISM_COLUMN in obs_keys:
-            dataset_organisms = cap_adata.obs[ORGANISM_COLUMN].unique().tolist()
-            dataset_organisms = [o for o in dataset_organisms if o]
-            dataset_organisms = list(map(str_to_organism, dataset_organisms))
-
-        elif ORGANISM_ONT_ID_COLUMN in obs_keys:
-            if ORGANISM_ONT_ID_COLUMN not in cap_adata.obs.columns:
-                cap_adata.read_obs(columns=[ORGANISM_ONT_ID_COLUMN])
-
-            org_ids = cap_adata.obs[ORGANISM_ONT_ID_COLUMN].unique().tolist()
-            org_ids = [o for o in org_ids if o]
-            dataset_organisms = list(map(ontology_id_to_organism, org_ids))
-
-        elif uns_organism is not None:
-            dataset_organisms = [uns_organism]
-        else:
-            dataset_organisms = []
-
         logger.debug(f"Organism(s) in dataset = {dataset_organisms}, known organisms = {known_organisms}")
 
         missing_genes_mask = None
