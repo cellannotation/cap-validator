@@ -4,9 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## [1.7.1] - 2026-12-16
+
 ### Added
 
-- Accept dataset-wide organism metadata in `.uns`, as used by CELLxGENE schema 6.0 and later.
+- Read dataset-wide `organism` or `organism_ontology_term_id` from `.uns` when neither column is present in `.obs`, supporting CELLxGENE schema 6.0 and later.
+- Raise `AnnDataInvalidUnsOrganism` for empty or malformed organism metadata in `.uns`, or when the organism name and taxonomy ID identify different supported species.
+- Add regression tests for duplicate gene identifiers in datasets with unsupported organisms and for gene validation in mixed-species datasets.
+
+### Changed
+
+- Update `AnnDataMissingObsColumns` to clarify which metadata must be in `.obs` and which organism fields can be supplied in `.uns`.
 
 ## [1.7.0] - 2026-03-04
 
