@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+- Accept dataset-wide organism metadata in `.uns`, as used by CELLxGENE schema 6.0 and later.
+
 ## [1.7.0] - 2026-03-04
 
 ### Added 

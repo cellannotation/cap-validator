@@ -3,6 +3,7 @@ import numpy as np
 from scipy.sparse import issparse
 from cap_anndata import CapAnnData, read_h5ad
 import logging
+import re
 from h5py import Dataset, Group
 
 from .gene_mapping import (
@@ -10,6 +11,7 @@ from .gene_mapping import (
     HomoSapiens,
     MusMusculus,
     MultiSpecies,
+    UnsupportedOrganism,
     Organism,
     str_to_organism,
     ontology_id_to_organism,
@@ -21,6 +23,7 @@ from .errors import (
     AnnDataMissingEmbeddings,
     AnnDataMissingObs,
     AnnDataMissingObsColumns,
+    AnnDataInvalidUnsOrganism,
     AnnDataMultipleOntologyIDs,
     AnnDataInvalidDiseaseOntologyForHuman,
     AnnDataMissingVarIndex,
@@ -40,6 +43,7 @@ MAX_OBS_ROWS_TO_CHECK = 100
 EMBEDDING_PREFIX = "X_"
 ORGANISM_COLUMN = "organism"
 ORGANISM_ONT_ID_COLUMN = f"{ORGANISM_COLUMN}_ontology_term_id"
+ORGANISM_FIELDS = (ORGANISM_COLUMN, ORGANISM_ONT_ID_COLUMN)
 GENERAL_METADATA = ["assay", "disease", ORGANISM_COLUMN, "tissue"]
 DISEASE_ONTOLOGY_HUMAN_PREFIXES = ("MONDO", "PATO")
 
@@ -82,7 +86,8 @@ class UploadValidator:
             self._check_X(cap_adata)
             self._check_obsm(cap_adata)
             self._check_var_index(cap_adata)
-            self._check_obs(cap_adata) # Must be called after organism detection in _check_var_index 
+            # Human disease validation uses the organism detected by _check_var_index.
+            self._check_obs(cap_adata)
 
         # Check any errors were during validation stage and raise them
         if self._multi_exception.have_errors():
@@ -105,7 +110,7 @@ class UploadValidator:
             if cap_adata.raw is not None:
                 cap_adata.raw.read_var()
             
-            missing_genes_mask = self._check_var_index(cap_adata=cap_adata)
+            missing_genes_mask = self._check_var_index(cap_adata)
             if missing_genes_mask is not None:
                 missing_genes = cap_adata.var.loc[missing_genes_mask]
         logger.debug("Finished finding missing genes!")
@@ -172,6 +177,56 @@ class UploadValidator:
         logger.debug(f"Embeddings not found in obsm_keys = {cap_adata.obsm_keys()}!")
         return False
 
+    def _read_organisms(self, cap_adata: CapAnnData) -> list[type[Organism]]:
+        obs_keys = cap_adata.obs_keys()
+        if ORGANISM_COLUMN in obs_keys:
+            names = cap_adata.obs[ORGANISM_COLUMN].unique()
+            return [str_to_organism(name) for name in names if pd.notna(name) and name]
+
+        if ORGANISM_ONT_ID_COLUMN in obs_keys:
+            if ORGANISM_ONT_ID_COLUMN not in cap_adata.obs.columns:
+                cap_adata.read_obs(columns=[ORGANISM_ONT_ID_COLUMN])
+            ids = cap_adata.obs[ORGANISM_ONT_ID_COLUMN].unique()
+            return [ontology_id_to_organism(ont_id) for ont_id in ids if pd.notna(ont_id) and ont_id]
+
+        organism = self._read_uns_organism(cap_adata)
+        return [organism] if organism is not None else []
+
+    def _read_uns_organism(self, cap_adata: CapAnnData) -> Optional[type[Organism]]:
+        fields = [field for field in ORGANISM_FIELDS if field in cap_adata.uns]
+        if not fields:
+            return None
+
+        cap_adata.read_uns(keys=fields)
+        organism = {}
+        invalid_fields = []
+        for field in fields:
+            value = cap_adata.uns[field]
+            value = value.strip() if isinstance(value, str) else ""
+            if not value or (
+                field == ORGANISM_ONT_ID_COLUMN and not re.fullmatch(r"NCBITaxon:[0-9]+", value)
+            ):
+                invalid_fields.append(field)
+            else:
+                organism[field] = value
+
+        if invalid_fields:
+            self._multi_exception.append(AnnDataInvalidUnsOrganism(invalid_fields))
+            return UnsupportedOrganism
+
+        by_name = str_to_organism(organism.get(ORGANISM_COLUMN, ""))
+        by_id = ontology_id_to_organism(organism.get(ORGANISM_ONT_ID_COLUMN, ""))
+        if by_id is UnsupportedOrganism:
+            return by_name
+        if by_name is not UnsupportedOrganism and by_name is not by_id:
+            self._multi_exception.append(AnnDataInvalidUnsOrganism(
+                list(ORGANISM_FIELDS),
+                f"{organism[ORGANISM_ONT_ID_COLUMN]} identifies {by_id.name}, "
+                f"but `organism` is {by_name.name}.",
+            ))
+            return UnsupportedOrganism
+        return by_id
+
     def _check_obs(self, cap_adata: CapAnnData) -> None:
         logger.debug("Start checking obs")
 
@@ -203,6 +258,8 @@ class UploadValidator:
 
             # Column missing entirely
             if not (col_in_obs or ont_id_col_in_obs):
+                if col == ORGANISM_COLUMN and any(field in cap_adata.uns for field in ORGANISM_FIELDS):
+                    continue
                 missing_columns.append(col)
                 continue
 
@@ -304,6 +361,7 @@ class UploadValidator:
     def _check_var_index(self, cap_adata: CapAnnData) -> Optional[pd.Series]:
         logger.debug("Start checking var index...")
 
+        dataset_organisms = self._read_organisms(cap_adata)
         index = cap_adata.var.index
 
         if index is None or index.empty:
@@ -331,24 +389,6 @@ class UploadValidator:
 
         # Check the number of organisms in the dataset
         known_organisms = {HomoSapiens.name, MusMusculus.name} # Only Human and Mouse supported this moment
-        obs_keys = cap_adata.obs_keys()
-
-        if ORGANISM_COLUMN in obs_keys:
-            dataset_organisms = cap_adata.obs[ORGANISM_COLUMN].unique().tolist()
-            dataset_organisms = [o for o in dataset_organisms if o]
-            dataset_organisms = list(map(str_to_organism, dataset_organisms))
-
-        elif ORGANISM_ONT_ID_COLUMN in obs_keys:
-            if ORGANISM_ONT_ID_COLUMN not in cap_adata.obs.columns:
-                cap_adata.read_obs(columns=[ORGANISM_ONT_ID_COLUMN])
-
-            org_ids = cap_adata.obs[ORGANISM_ONT_ID_COLUMN].unique().tolist()
-            org_ids = [o for o in org_ids if o]
-            dataset_organisms = list(map(ontology_id_to_organism, org_ids))
-
-        else:
-            dataset_organisms = []
-
         logger.debug(f"Organism(s) in dataset = {dataset_organisms}, known organisms = {known_organisms}")
 
         missing_genes_mask = None

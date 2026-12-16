@@ -27,6 +27,7 @@ from cap_upload_validator.errors import (
     AnnDataMissingEmbeddings,
     AnnDataMissingObs,
     AnnDataMissingObsColumns,
+    AnnDataInvalidUnsOrganism,
     AnnDataNonStandardVarError,
     CapMultiException,
     AnnDataEmptyOrNoneInGeneralMetadata,
@@ -38,6 +39,109 @@ from cap_upload_validator.errors import (
 )
 
 TMP_DIR = Path(tempfile.mkdtemp())
+VALID_H5AD = Path(__file__).parent / "data" / "valid.h5ad"
+
+
+@pytest.mark.parametrize("fields", [
+    {ORGANISM_COLUMN: HomoSapiens.name},
+    {ORGANISM_ONT_ID_COLUMN: HomoSapiens.ontology_id},
+    {ORGANISM_COLUMN: HomoSapiens.name, ORGANISM_ONT_ID_COLUMN: HomoSapiens.ontology_id},
+])
+def test_validate_organism_in_uns(tmp_path, fields):
+    adata = ad.read_h5ad(VALID_H5AD)
+    del adata.obs[ORGANISM_COLUMN]
+    adata.uns.update(fields)
+    path = tmp_path / "dataset-organism.h5ad"
+    adata.write_h5ad(path)
+
+    validator = UploadValidator(path)
+    validator.validate(report_success=False)
+    assert validator.organism is HomoSapiens
+
+    adata.raw = None
+    adata.var_names = [f"unknown_gene_{i}" for i in range(adata.n_vars)]
+    adata.write_h5ad(path)
+
+    missing_genes = UploadValidator(path).find_missing_genes()
+    assert missing_genes.index.equals(adata.var_names)
+
+
+def test_human_disease_validation_with_uns_organism(tmp_path):
+    adata = ad.read_h5ad(VALID_H5AD)
+    del adata.obs[ORGANISM_COLUMN]
+    adata.uns[ORGANISM_ONT_ID_COLUMN] = HomoSapiens.ontology_id
+    adata.obs["disease_ontology_term_id"] = "DOID:4"
+    path = tmp_path / "human-disease.h5ad"
+    adata.write_h5ad(path)
+
+    with pytest.raises(CapMultiException) as exc:
+        UploadValidator(path).validate(report_success=False)
+    assert any(isinstance(error, AnnDataInvalidDiseaseOntologyForHuman) for error in exc.value.to_list())
+
+
+def test_known_organism_name_with_subspecies_id_checks_genes(tmp_path):
+    adata = ad.read_h5ad(VALID_H5AD)  # contains human genes
+    del adata.obs[ORGANISM_COLUMN]
+    adata.uns.update({ORGANISM_COLUMN: "Mus musculus", ORGANISM_ONT_ID_COLUMN: "NCBITaxon:10091"})
+    path = tmp_path / "mouse-subspecies.h5ad"
+    adata.write_h5ad(path)
+
+    with pytest.raises(CapMultiException) as exc:
+        UploadValidator(path).validate(report_success=False)
+    assert any(isinstance(error, AnnDataUnsupportedGenes) for error in exc.value.to_list())
+
+
+@pytest.mark.parametrize(("fields", "error_type"), [
+    ({}, AnnDataMissingObsColumns),
+    ({ORGANISM_COLUMN: " "}, AnnDataInvalidUnsOrganism),
+    ({ORGANISM_COLUMN: ["Homo sapiens"]}, AnnDataInvalidUnsOrganism),
+    ({ORGANISM_ONT_ID_COLUMN: "NCBITaxon:9606,NCBITaxon:10090"}, AnnDataInvalidUnsOrganism),
+    ({ORGANISM_COLUMN: HomoSapiens.name, ORGANISM_ONT_ID_COLUMN: "NCBITaxon:10090"}, AnnDataInvalidUnsOrganism),
+])
+def test_reject_missing_or_invalid_uns_organism(tmp_path, fields, error_type):
+    adata = ad.read_h5ad(VALID_H5AD)
+    del adata.obs[ORGANISM_COLUMN]
+    adata.uns.update(fields)
+    path = tmp_path / "invalid-organism.h5ad"
+    adata.write_h5ad(path)
+
+    with pytest.raises(CapMultiException) as exc:
+        UploadValidator(path).validate(report_success=False)
+    assert [type(error) for error in exc.value.to_list()] == [error_type]
+
+
+@pytest.mark.parametrize("ontology_only", [False, True])
+@pytest.mark.parametrize("uns_id", ["NCBITaxon:10090", "invalid"])
+def test_obs_organism_takes_priority(tmp_path, ontology_only, uns_id):
+    adata = ad.read_h5ad(VALID_H5AD)
+    if ontology_only:
+        del adata.obs[ORGANISM_COLUMN]
+        adata.obs[ORGANISM_ONT_ID_COLUMN] = HomoSapiens.ontology_id
+    adata.uns[ORGANISM_ONT_ID_COLUMN] = uns_id
+    path = tmp_path / "legacy-organism.h5ad"
+    adata.write_h5ad(path)
+
+    validator = UploadValidator(path)
+    validator.validate(report_success=False)
+    assert validator.organism is HomoSapiens
+
+
+@pytest.mark.parametrize(("field", "value", "error_type"), [
+    (ORGANISM_COLUMN, " ", AnnDataEmptyOrNoneInGeneralMetadata),
+    (ORGANISM_ONT_ID_COLUMN, "NCBITaxon:9606,NCBITaxon:10090", AnnDataMultipleOntologyIDs),
+])
+def test_uns_organism_does_not_mask_invalid_obs(tmp_path, field, value, error_type):
+    adata = ad.read_h5ad(VALID_H5AD)
+    del adata.obs[ORGANISM_COLUMN]
+    adata.obs[field] = value
+    adata.uns[ORGANISM_COLUMN] = HomoSapiens.name
+    path = tmp_path / "invalid-obs-organism.h5ad"
+    adata.write_h5ad(path)
+
+    with pytest.raises(CapMultiException) as exc:
+        UploadValidator(path).validate(report_success=False)
+    assert [type(error) for error in exc.value.to_list()] == [error_type]
+
 
 @pytest.mark.parametrize("expected_with_data", [
     (True, np.array([
