@@ -39,8 +39,8 @@ uv.validate()
 $ capval tmp/tmp.h5ad
 CapMultiException: 
 AnnDataMissingEmbeddings: 
-        The embedding is missing or is incorrectly named: embeddings must be a [n_cells x 2] 
-        numpy array saved with the prefix X_, for example: X_tsne, X_pca or X_umap.
+        Embeddings are missing or incorrectly formatted.
+        Store at least one numeric array of shape [n_cells × d] with d ≥ 2 in `.obsm`.
         
 AnnDataMisingObsColumns: 
             Required obs column(s) missing: file must contain 

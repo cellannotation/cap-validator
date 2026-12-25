@@ -169,6 +169,25 @@ def test_is_positive_integers(sparse, expected_with_data):
     assert v._check_is_positive_integers(adata) == expected, "Incorrect X matrix validation!"
 
 
+@pytest.mark.parametrize("name, shape, dtype, expected", [
+    ("X_pca", (3, 12), np.float32, True),
+    ("latent", (3, 5), np.float16, True),
+    ("latent", (3, 2), np.int32, True),
+    ("X_one", (3, 1), np.float32, False),
+    ("X_string", (3, 2), "S3", False),
+    ("X_bool", (3, 2), np.bool_, False),
+    ("X_tensor", (3, 2, 2), np.float32, False),
+])
+def test_embedding_arrays(tmp_path, name, shape, dtype, expected):
+    path = tmp_path / "embedding.h5ad"
+    adata = ad.AnnData(X=np.eye(3))
+    adata.obsm[name] = np.zeros(shape, dtype=dtype)
+    adata.write_h5ad(path)
+
+    with read_h5ad(path) as cap_adata:
+        assert UploadValidator(path)._has_embeddings(cap_adata) is expected
+
+
 def test_has_embeddings():
     file_path = TMP_DIR / "test_has_embeddings.h5ad"
     emb_name = "X_test"
