@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## [1.7.2] - 2026-12-25
+
+### Changed
+
+- Accept dense integer and floating-point arrays in `.obsm` with one row per cell and at least two columns. The `X_` prefix is optional.
+
 ## [1.7.1] - 2026-12-16
 
 ### Added

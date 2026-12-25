@@ -88,8 +88,8 @@ class AnnDataMissingEmbeddings(CapException):
     name = "AnnDataMissingEmbeddings"
     message = (
         "Embeddings are missing or incorrectly formatted. "
-        "They must be stored in `.obsm` as [n_cells × 2] datasets "
-        "with names starting with 'X_' (e.g., X_umap, X_tsne)."
+        "Store at least one numeric array of shape [n_cells × d] "
+        "with d ≥ 2 in `.obsm`."
     )
 
 
