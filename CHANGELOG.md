@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- Accept dense integer and floating-point arrays in `.obsm` with one row per cell and at least two columns. The `X_` prefix is optional.
+- Accept dense integer and floating-point arrays in `.obsm` with one row per cell and at least two columns. Embedding names must still start with `X_`.
 
 ## [1.7.1] - 2026-12-16
 

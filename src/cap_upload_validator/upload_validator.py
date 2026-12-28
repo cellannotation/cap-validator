@@ -40,6 +40,7 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 MAX_OBS_ROWS_TO_CHECK = 100
+EMBEDDING_PREFIX = "X_"
 ORGANISM_COLUMN = "organism"
 ORGANISM_ONT_ID_COLUMN = f"{ORGANISM_COLUMN}_ontology_term_id"
 ORGANISM_FIELDS = (ORGANISM_COLUMN, ORGANISM_ONT_ID_COLUMN)
@@ -167,6 +168,8 @@ class UploadValidator:
         n_cells = cap_adata.shape[0]
 
         for field in cap_adata.obsm_keys():
+            if not field.startswith(EMBEDDING_PREFIX) or field == EMBEDDING_PREFIX:
+                continue
             entity = cap_adata.obsm[field]
             if (
                 isinstance(entity, Dataset)

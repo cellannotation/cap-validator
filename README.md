@@ -40,7 +40,8 @@ $ capval tmp/tmp.h5ad
 CapMultiException: 
 AnnDataMissingEmbeddings: 
         Embeddings are missing or incorrectly formatted.
-        Store at least one numeric array of shape [n_cells × d] with d ≥ 2 in `.obsm`.
+        Store at least one numeric array of shape [n_cells × d] with d ≥ 2 in `.obsm`
+        under a name starting with `X_` (e.g., `X_pca`).
         
 AnnDataMisingObsColumns: 
             Required obs column(s) missing: file must contain 

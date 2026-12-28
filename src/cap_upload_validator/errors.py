@@ -89,7 +89,7 @@ class AnnDataMissingEmbeddings(CapException):
     message = (
         "Embeddings are missing or incorrectly formatted. "
         "Store at least one numeric array of shape [n_cells × d] "
-        "with d ≥ 2 in `.obsm`."
+        "with d ≥ 2 in `.obsm` under a name starting with `X_` (e.g., `X_pca`)."
     )
 
 

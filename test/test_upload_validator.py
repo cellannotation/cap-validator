@@ -171,8 +171,10 @@ def test_is_positive_integers(sparse, expected_with_data):
 
 @pytest.mark.parametrize("name, shape, dtype, expected", [
     ("X_pca", (3, 12), np.float32, True),
-    ("latent", (3, 5), np.float16, True),
-    ("latent", (3, 2), np.int32, True),
+    ("X_latent", (3, 5), np.float16, True),
+    ("X_umap", (3, 2), np.int32, True),
+    ("latent", (3, 5), np.float32, False),
+    ("X_", (3, 2), np.float32, False),
     ("X_one", (3, 1), np.float32, False),
     ("X_string", (3, 2), "S3", False),
     ("X_bool", (3, 2), np.bool_, False),
