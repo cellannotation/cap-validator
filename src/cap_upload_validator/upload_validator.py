@@ -168,11 +168,17 @@ class UploadValidator:
         n_cells = cap_adata.shape[0]
 
         for field in cap_adata.obsm_keys():
-            if field.startswith(EMBEDDING_PREFIX):
-                entity = cap_adata.obsm[field]
-                if isinstance(entity, Dataset) and entity.shape == (n_cells, 2):
-                    # looking for dense matrix of N x 2 shape 
-                    return True
+            if not field.startswith(EMBEDDING_PREFIX) or field == EMBEDDING_PREFIX:
+                continue
+            entity = cap_adata.obsm[field]
+            if (
+                isinstance(entity, Dataset)
+                and entity.ndim == 2
+                and entity.shape[0] == n_cells
+                and entity.shape[1] >= 2
+                and entity.dtype.kind in ("i", "u", "f")
+            ):
+                return True
 
         logger.debug(f"Embeddings not found in obsm_keys = {cap_adata.obsm_keys()}!")
         return False
